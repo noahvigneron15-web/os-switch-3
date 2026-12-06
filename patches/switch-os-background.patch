@@ -1,0 +1,110 @@
+diff --git a/epsilon/apps/home/controller.cpp b/epsilon/apps/home/controller.cpp
+index 43457c7..661f458 100644
+--- a/epsilon/apps/home/controller.cpp
++++ b/epsilon/apps/home/controller.cpp
+@@ -13,6 +13,7 @@
+ #include <string.h>
+ 
+ #include "app.h"
++#include "switch/home_background.h"
+ #include "switch/switch_icons.h"
+ 
+ extern "C" {
+@@ -71,7 +72,6 @@ class BandContext : public KDContext {
+ 
+ /* ---------------------------------------------------------------- colours */
+ 
+-constexpr KDColor k_background = KDColor::RGB24(0xEBEBEB);
+ constexpr KDColor k_ink = KDColor::RGB24(0x2D2D2D);
+ constexpr KDColor k_inkLight = KDColor::RGB24(0x6E6E6E);
+ constexpr KDColor k_cyan = KDColor::RGB24(0x00C3E3);
+@@ -89,6 +89,26 @@ KDColor mix(KDColor a, KDColor b, float t) {
+   return KDColor::Blend(a, b, alpha);
+ }
+ 
++void drawBackground(BandContext* ctx, int frame) {
++  const KDColor tint = KDColor::RGB24(0x18202B);
++  for (KDCoordinate y = ctx->top(); y <= ctx->bottom(); y++) {
++    KDColor* row = ctx->row(y);
++    int sourceY = y * Home::Background::k_frameHeight / k_height;
++    for (int x = 0; x < k_width; x++) {
++      int sourceX = x * Home::Background::k_frameWidth / k_width;
++      uint16_t pixel =
++          Home::Background::k_frames[frame]
++                                    [sourceY * Home::Background::k_frameWidth +
++                                     sourceX];
++      uint32_t red = ((pixel >> 11) & 0x1F) * 255 / 31;
++      uint32_t green = ((pixel >> 5) & 0x3F) * 255 / 63;
++      uint32_t blue = (pixel & 0x1F) * 255 / 31;
++      KDColor color = KDColor::RGB24((red << 16) | (green << 8) | blue);
++      row[x] = KDColor::Blend(tint, color, 96);
++    }
++  }
++}
++
+ /* ------------------------------------------------------------------ masks */
+ 
+ // Blend an A8 mask into the band, centered on (cx, cy).
+@@ -414,12 +434,7 @@ void Controller::ContentView::drawBand(KDContext* screen, KDCoordinate y0,
+     screen->fillRectWithPixels(KDRect(0, y0, k_width, height), s_band, nullptr);
+     return;
+   }
+-  for (KDCoordinate y = y0; y < y0 + height; y++) {
+-    KDColor* r = ctx.row(y);
+-    for (int x = 0; x < k_width; x++) {
+-      r[x] = k_background;
+-    }
+-  }
++  drawBackground(&ctx, c->backgroundFrame());
+   int intro = c->introOpacity();
+   float focus = c->focus();
+   float pulse = c->pulse();
+@@ -542,7 +557,8 @@ Controller::Controller(Responder* parentResponder,
+       m_tileScroll(0.f),
+       m_buttonScroll(0.f),
+       m_focus(0.f),
+-      m_introStart(0) {
++      m_introStart(0),
++      m_backgroundFrame(0) {
+   buildMenu();
+   snapAnimations();
+ }
+@@ -672,11 +688,17 @@ bool Controller::animationFrame() {
+     m_view.reloadRows(194, 218);
+     return true;
+   }
++  constexpr uint64_t k_frameDuration =
++      (1000 + Background::k_frameRate - 1) / Background::k_frameRate;
++  int nextBackgroundFrame =
++      (Ion::Timing::millis() / k_frameDuration) % Background::k_frameCount;
++  bool backgroundChanged = nextBackgroundFrame != m_backgroundFrame;
++  m_backgroundFrame = nextBackgroundFrame;
+   bool moving = approach(&m_tileScroll, tileScrollTarget());
+   moving = approach(&m_buttonScroll, buttonScrollTarget()) || moving;
+   moving = approach(&m_focus, m_row == Row::Apps ? 1.f : 0.f) || moving;
+   bool intro = Ion::Timing::millis() - m_introStart < k_introDuration + 40;
+-  if (moving || intro) {
++  if (moving || intro || backgroundChanged) {
+     m_view.reload();
+     return true;
+   }
+diff --git a/epsilon/apps/home/controller.h b/epsilon/apps/home/controller.h
+index efea2c7..8ca3f88 100644
+--- a/epsilon/apps/home/controller.h
++++ b/epsilon/apps/home/controller.h
+@@ -52,6 +52,7 @@ class Controller : public Escher::ViewController {
+   float focus() const { return m_focus; }  // 0 = games row, 1 = apps row
+   int introOpacity() const;                // 0 -> 256
+   float pulse() const;                     // 0..1 selection glow
++  int backgroundFrame() const { return m_backgroundFrame; }
+ 
+  protected:
+   void handleResponderChainEvent(ResponderChainEvent event) override;
+@@ -101,6 +102,7 @@ class Controller : public Escher::ViewController {
+   float m_buttonScroll;
+   float m_focus;
+   uint64_t m_introStart;
++  int m_backgroundFrame;
+ };
+ 
+ }  // namespace Home
